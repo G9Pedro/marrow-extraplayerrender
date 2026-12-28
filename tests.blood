@@ -1,0 +1,264 @@
+namespace extraplayerrender
+
+priv fn world(width: i32, height: i32) -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let s = marrow.sim_new()
+    let me: ai.EntityId = marrow.sim_add_player(s, 1u32, 0i32, marrow.Vec3d { x: 0.5f64, y: 64.0f64, z: 0.5f64 })
+    marrow.sim_set_local_player_entity(s, me)
+    size(s, width, height)
+    s
+}
+
+priv fn size(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, width: i32, height: i32) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        st.viewport_w = width
+        st.viewport_h = height
+    })
+}
+
+priv fn frame(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        st.ui_entity_draws.clear()
+    })
+    marrow.sim_advance_frame(s)
+    provide { marrow.SimHost(s) } {
+        on_hud_2d()
+    }
+}
+
+priv fn dolls(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 {
+    std.sync.Shared.with_mutex<marrow.SimState, u64>(s, |mut st: marrow.SimState| -> u64 { st.ui_entity_draws.len() })
+}
+
+/// What the last frame drew: feet x, feet y, scale and yaw. A standing player is 1.8 blocks tall.
+priv fn doll(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> (f32, f32, f32, f32) {
+    assert dolls(s) == 1u64
+    std.sync.Shared.with_mutex<marrow.SimState, (f32, f32, f32, f32)>(s, |mut st: marrow.SimState| -> (f32, f32, f32, f32) {
+        let d: marrow.Rect = st.ui_entity_draws[0u64].rect
+        let scale: f32 = st.ui_entity_draws[0u64].scale
+        (d.x + d.w * 0.5f32, d.y + d.h * 0.5f32 + 0.9f32 * scale, scale, st.ui_entity_draws[0u64].yaw_deg)
+    })
+}
+
+priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.01f32 }
+
+priv fn set(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, key: str, value: str) {
+    provide { marrow.SimHost(s) } {
+        marrow.Save.cfg_set(key, value)
+        on_config_reload()
+    }
+}
+
+priv fn mouse(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, x: f32, y: f32, buttons: u32) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        st.pointer_x = x
+        st.pointer_y = y
+        st.mouse_buttons = buttons
+    })
+    frame(s)
+}
+
+priv fn wheel(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, amount: f32) {
+    marrow.sim_advance_frame(s)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        st.ui_entity_draws.clear()
+        st.scroll = amount
+    })
+    provide { marrow.SimHost(s) } {
+        on_hud_2d()
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        st.scroll = 0.0f32
+    })
+}
+
+priv fn alt_p(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        marrow.sim_tap_keybind(mut st, marrow.channel_hash("extraplayerrender:open_config"))
+    })
+    provide { marrow.SimHost(s) } {
+        on_client_tick()
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        st.keybinds.just_pressed.clear()
+    })
+}
+
+priv fn stop(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    provide { marrow.SimHost(s) } {
+        on_shutdown()
+    }
+}
+
+priv fn saved(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, key: str) -> f32 {
+    provide { marrow.SimHost(s) } {
+        marrow.cfg_f32(key, -1.0f32)
+    }
+}
+
+test "the doll stands 50 pixels from the left and 40 above the bottom" {
+    let s = world(640i32, 360i32)
+    defer marrow.sim_close(move s)
+    frame(s)
+    let (x, y, scale, yaw) = doll(s)
+    assert near(x, 50.0f32) && near(y, 320.0f32)
+    assert near(scale, 80.0f32) && near(yaw, 5.0f32)
+    stop(s)
+}
+
+test "the doll keeps its corner at every window size and GUI scale" {
+    let s = world(480i32, 270i32)
+    defer marrow.sim_close(move s)
+    frame(s)
+    let (x, y, _, _) = doll(s)
+    assert near(x, 50.0f32) && near(y, 230.0f32)
+    set(s, "anchor", "bottom_right")
+    frame(s)
+    let (rx, ry, _, _) = doll(s)
+    assert near(rx, 430.0f32) && near(ry, 230.0f32)
+    set(s, "anchor", "top_right")
+    set(s, "pos_y", "200")
+    size(s, 960i32, 540i32)
+    frame(s)
+    let (tx, ty, _, _) = doll(s)
+    assert near(tx, 910.0f32) && near(ty, 200.0f32)
+    stop(s)
+}
+
+test "a position far outside still leaves the head on the screen, and bad values are ignored" {
+    let s = world(480i32, 270i32)
+    defer marrow.sim_close(move s)
+    set(s, "pos_x", "-5000")
+    set(s, "pos_y", "-5000")
+    frame(s)
+    let (x, y, _, _) = doll(s)
+    assert near(x, 0.0f32) && near(y, 390.0f32)
+    set(s, "pos_x", "NaN")
+    set(s, "pos_y", "soup")
+    set(s, "scale", "100000")
+    set(s, "yaw_offset", "725")
+    set(s, "anchor", "middle")
+    frame(s)
+    let (bx, by, scale, yaw) = doll(s)
+    assert near(bx, 50.0f32) && near(by, 230.0f32)
+    assert near(scale, 360.0f32) && near(yaw, 5.0f32)
+    set(s, "scale", "1")
+    frame(s)
+    let (_, _, small, _) = doll(s)
+    assert near(small, 8.0f32)
+    stop(s)
+}
+
+test "F1 hides the doll; F3 and menus are drawn over it" {
+    let s = world(640i32, 360i32)
+    defer marrow.sim_close(move s)
+    let bars: marrow.HudBarsInfo = marrow.hud_bars_info_default()
+    bars.flags = marrow.HUD_BAR_FLAG_HUD_HIDDEN
+    marrow.sim_set_hud_bars(s, .Some(bars))
+    frame(s)
+    assert dolls(s) == 0u64
+    bars.flags = marrow.HUD_BAR_FLAG_DEBUG_OPEN
+    marrow.sim_set_hud_bars(s, .Some(bars))
+    frame(s)
+    assert dolls(s) == 1u64
+    marrow.sim_set_gui_screen(s, true, 0u32)
+    frame(s)
+    assert dolls(s) == 1u64
+    // Alt + P does not open the editor over another screen.
+    alt_p(s)
+    wheel(s, 1.0f32)
+    let (_, _, scale, _) = doll(s)
+    assert near(scale, 80.0f32)
+    stop(s)
+}
+
+test "the doll keeps your head turn and is drawn under chat and screens" {
+    let s = world(640i32, 360i32)
+    defer marrow.sim_close(move s)
+    frame(s)
+    let flags: u32 = std.sync.Shared.with_mutex<marrow.SimState, u32>(s, |mut st: marrow.SimState| -> u32 { st.ui_entity_draws[0u64].flags })
+    assert flags == (marrow.ENTITY_UI_KEEP_LOOK | marrow.ENTITY_UI_HUD_LAYER)
+    stop(s)
+}
+
+test "in the editor left drag turns, right drag moves and the wheel resizes, and closing saves" {
+    let s = world(640i32, 360i32)
+    defer marrow.sim_close(move s)
+    alt_p(s)
+    mouse(s, 100.0f32, 100.0f32, 0u32)
+    mouse(s, 100.0f32, 100.0f32, 1u32)
+    mouse(s, 130.0f32, 140.0f32, 1u32)
+    let (x, y, _, yaw) = doll(s)
+    assert near(x, 50.0f32) && near(y, 320.0f32) && near(yaw, 35.0f32)
+    mouse(s, 130.0f32, 140.0f32, 2u32)
+    mouse(s, 150.0f32, 130.0f32, 2u32)
+    let (mx, my, _, myaw) = doll(s)
+    assert near(mx, 70.0f32) && near(my, 310.0f32) && near(myaw, 35.0f32)
+    // A pointer that moves with no button held changes nothing.
+    mouse(s, 400.0f32, 300.0f32, 0u32)
+    let (hx, _, _, hyaw) = doll(s)
+    assert near(hx, 70.0f32) && near(hyaw, 35.0f32)
+    wheel(s, 1.0f32)
+    let (_, _, scale, _) = doll(s)
+    assert near(scale, 83.0f32)
+    wheel(s, 1000.0f32)
+    let (_, _, big, _) = doll(s)
+    assert near(big, 360.0f32)
+    wheel(s, -1000.0f32)
+    let (_, _, small, _) = doll(s)
+    assert near(small, 8.0f32)
+    assert saved(s, "scale") < 0.0f32
+    // Escape closes the screen; the next frame stores what was set.
+    marrow.sim_set_gui_screen(s, false, 0u32)
+    frame(s)
+    assert near(saved(s, "pos_x"), 70.0f32) && near(saved(s, "pos_y"), 50.0f32)
+    assert near(saved(s, "scale"), 8.0f32) && near(saved(s, "yaw_offset"), 35.0f32)
+    stop(s)
+}
+
+test "Alt + R in the editor brings back the first position" {
+    let s = world(640i32, 360i32)
+    defer marrow.sim_close(move s)
+    set(s, "pos_x", "300")
+    set(s, "scale", "20")
+    alt_p(s)
+    marrow.sim_tap_key(s, KEY_R)
+    frame(s)
+    let (x, _, scale, _) = doll(s)
+    assert near(x, 300.0f32) && near(scale, 20.0f32)
+    marrow.sim_set_key(s, KEY_LEFT_ALT, true)
+    marrow.sim_tap_key(s, KEY_R)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        st.ui_entity_draws.clear()
+    })
+    provide { marrow.SimHost(s) } {
+        on_hud_2d()
+    }
+    let (rx, _, rscale, _) = doll(s)
+    assert near(rx, 50.0f32) && near(rscale, 80.0f32)
+    stop(s)
+}
+
+/// Frames with the doll on the screen, and frames with the HUD hidden.
+@budget(max_heap_allocs: 0)
+priv fn quiet(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    provide { marrow.SimHost(s) } {
+        on_client_tick()
+        on_hud_2d()
+        on_hud_2d()
+    }
+}
+
+test "a frame allocates nothing, drawn or hidden" {
+    let s = world(640i32, 360i32)
+    defer marrow.sim_close(move s)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        st.record_draws = false
+    })
+    frame(s)
+    quiet(s)
+    let bars: marrow.HudBarsInfo = marrow.hud_bars_info_default()
+    bars.flags = marrow.HUD_BAR_FLAG_HUD_HIDDEN
+    marrow.sim_set_hud_bars(s, .Some(bars))
+    quiet(s)
+    stop(s)
+}

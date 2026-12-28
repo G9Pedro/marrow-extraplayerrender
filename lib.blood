@@ -1,0 +1,186 @@
+namespace extraplayerrender
+
+// Draws your own character on the HUD.
+// Written new in Blood after the behaviour of TartaricAcid/ExtraPlayerRenderer (MIT).
+
+/// Screen id of the editor.
+pub const EDITOR: u16 = 0x4550u16
+
+/// The widest picture Marrow draws for one entity.
+priv const BOX_MAX: f32 = 512.0f32
+
+priv const KEY_R: u32 = 82u32
+priv const KEY_LEFT_ALT: u32 = 342u32
+priv const KEY_RIGHT_ALT: u32 = 346u32
+
+priv const LINE_KEYS: [str; 6] = [
+    "gui.extraplayerrender.usage", "gui.extraplayerrender.rotate", "gui.extraplayerrender.move",
+    "gui.extraplayerrender.scale", "gui.extraplayerrender.reset", "gui.extraplayerrender.exit"
+]
+priv const LINE_ENGLISH: [str; 6] = [
+    "Usage:", "Left Drag: Rotate", "Right Drag: Translate", "Slide Wheel: Scale", "Alt + R: Reset", "[Press Esc To Exit]"
+]
+
+pub struct State {
+    pub cfg: Config
+    /// The editor is open.
+    pub editing: bool
+    /// The pointer and buttons of the last frame of the editor.
+    last: (f32, f32)
+    held: u32
+    /// The editor's help text, looked up when it opens.
+    text: Vec<str>
+}
+
+priv fn claim() -> Option<marrow.StateLease<std.Box<State>>> needs { marrow.Core, marrow.Save } {
+    marrow.state_claim_client<std.Box<State>>(|| std.Box.new<State>(State {
+        cfg: config_load()
+        editing: false
+        last: (0.0f32, 0.0f32)
+        held: 0u32
+        text: Vec.new<str>()
+    }))
+}
+
+pub fn on_config_reload() needs { marrow.Core, marrow.Save } {
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<State>>(move lease)
+    let v: [State] = std.Box.view_of_mut<State>(mut lease.value)
+    if !v[0u64].editing {
+        v[0u64].cfg = config_load()
+    }
+}
+
+priv fn translate(key: str, english: str) -> str needs { marrow.Assets } {
+    let buf: [u8; 128] = [0u8; 128]
+    let n: u64 = marrow.Assets.localize(marrow.channel_hash(key), mut buf).to_u64()
+    if n == 0u64 || n > 128u64 {
+        return english.clone()
+    }
+    try { std.text.from_utf8_slice(buf[0u64..n])? } catch { std.Malformed { .. } => english.clone() }
+}
+
+priv fn open_editor(mut st: State) needs { marrow.Input, marrow.Ui, marrow.Assets } {
+    if !marrow.Ui.open_local_screen_ex(EDITOR, marrow.SCREEN_FLAG_PAUSE) {
+        return
+    }
+    st.editing = true
+    st.held = 0u32
+    st.text.clear()
+    for i in 0u64..6u64 {
+        st.text.push(translate(LINE_KEYS[i], LINE_ENGLISH[i]))
+    }
+}
+
+/// Alt + P opens the editor, as upstream.
+pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Ui, marrow.Save, marrow.Assets } {
+    if !marrow.Input.keybind_just_pressed(marrow.channel_hash("extraplayerrender:open_config")) || marrow.Ui.gui_screen_open() {
+        return
+    }
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<State>>(move lease)
+    let v: [State] = std.Box.view_of_mut<State>(mut lease.value)
+    open_editor(mut v[0u64])
+}
+
+/// Where the middle of the feet is. Kept on the screen, so the doll cannot get lost:
+/// it may stand up to one and a half blocks below the bottom edge, which still shows the head.
+pub fn feet(c: Config, width: f32, height: f32) -> (f32, f32) {
+    let x: f32 = if (c.anchor & 1u32) == 0u32 { c.x } else { width - c.x }
+    let y: f32 = if (c.anchor & 2u32) == 0u32 { height - c.y } else { c.y }
+    (std.num.clamp(x, 0.0f32, width), std.num.clamp(y, 0.0f32, height + 1.5f32 * c.scale))
+}
+
+/// The box the doll is drawn in. Marrow puts the middle of the entity's height at its centre.
+priv fn doll_box(c: Config, at: (f32, f32), tall: f32) -> marrow.Rect {
+    let side: f32 = std.num.min<f32>(c.scale * 3.2f32, BOX_MAX)
+    marrow.rect(at.0 - side * 0.5f32, at.1 - tall * c.scale * 0.5f32 - side * 0.5f32, side, side)
+}
+
+priv fn draw_doll(c: Config, width: f32, height: f32) needs { marrow.Ui, marrow.WorldRead } {
+    let me: ai.EntityId = marrow.WorldRead.local_player_entity()
+    // Sneaking, swimming and sleeping change the height; the feet stay where they are.
+    let .Some(info) = marrow.WorldRead.entity_get(me) else { return }
+    let tall: f32 = (info.bb_max.y - info.bb_min.y).to_f32()
+    // The head turns and looks as yours does, and chat, F3 and screens are drawn over the doll.
+    let flags: u32 = marrow.ENTITY_UI_KEEP_LOOK | marrow.ENTITY_UI_HUD_LAYER
+    let _: bool = marrow.Ui.entity_ex("extraplayerrender:doll", me, marrow.channel_hash("minecraft:player"), doll_box(c, feet(c, width, height), tall), c.scale, c.yaw, 0.0f32, flags)
+}
+
+/// Left drag turns, right drag moves, the wheel changes the size, Alt + R resets.
+priv fn edit(mut st: State) needs { marrow.Input } {
+    let at: (f32, f32) = marrow.Input.mouse_pos()
+    let held: u32 = marrow.Input.mouse_buttons()
+    let dx: f32 = at.0 - st.last.0
+    let dy: f32 = at.1 - st.last.1
+    if (held & st.held & 1u32) != 0u32 {
+        st.cfg.yaw = wrap_degrees(st.cfg.yaw + dx)
+    }
+    if (held & st.held & 2u32) != 0u32 {
+        st.cfg.x += if (st.cfg.anchor & 1u32) == 0u32 { dx } else { -dx }
+        st.cfg.y += if (st.cfg.anchor & 2u32) == 0u32 { -dy } else { dy }
+    }
+    st.last = at
+    st.held = held
+    let wheel: f32 = marrow.Input.scroll_delta()
+    if wheel != 0.0f32 {
+        st.cfg.scale = std.num.clamp(st.cfg.scale + wheel * 3.0f32 * st.cfg.scale / 80.0f32, SCALE_MIN, SCALE_MAX)
+    }
+    if marrow.Input.key_just_pressed(KEY_R) && (marrow.Input.key_down(KEY_LEFT_ALT) || marrow.Input.key_down(KEY_RIGHT_ALT)) {
+        let anchor: u32 = st.cfg.anchor
+        st.cfg = config_default()
+        st.cfg.anchor = anchor
+    }
+}
+
+priv fn draw_help(st: State, width: f32, height: f32) needs { marrow.Ui } {
+    let mx: f32 = std.f32.floor(width * 0.5f32)
+    let my: f32 = std.f32.floor(height * 0.5f32)
+    marrow.Ui.surface(marrow.rect(mx - 60.0f32, my - 45.0f32, 130.0f32, 90.0f32), marrow.SurfaceStyle {
+        mode: marrow.SURF_SOLID_RECT, rgba0: 0x1111_11CCu32, rgba1: 0u32, radius_px: 0u8, border_half_px: 0u8,
+        uv: (0u16, 0u16, 0u16, 0u16), aux: (0u8, 0u8, 0u8, 0u8), flags: 0u8,
+    })
+    for i in 0u64..st.text.len() {
+        // The last line stands alone, one line lower.
+        let row: f32 = if i == 5u64 { 6.0f32 } else { i.to_f32() }
+        marrow.Ui.glyph_run("", st.text[i], mx - 50.0f32, my - 35.0f32 + row * 9.0f32, 0u8, 1.0f32, 0xFFFF_FFFFu32, marrow.GLYPH_FLAG_SHADOW | marrow.GLYPH_FLAG_NO_NODE)
+    }
+}
+
+/// F1 hides the doll with the rest of the HUD.
+priv fn hud_hidden() -> bool needs { marrow.Ui } {
+    let .Some(bars) = marrow.Ui.hud_bars() else { return false }
+    (bars.flags & marrow.HUD_BAR_FLAG_HUD_HIDDEN) != 0u32
+}
+
+pub fn on_hud_2d() needs { marrow.Core, marrow.Input, marrow.Ui, marrow.Save, marrow.WorldRead } {
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<State>>(move lease)
+    let v: [State] = std.Box.view_of_mut<State>(mut lease.value)
+    if v[0u64].editing && marrow.Ui.gui_screen_id() != EDITOR.to_u32() {
+        v[0u64].editing = false
+        config_store(v[0u64].cfg)
+    }
+    if v[0u64].editing {
+        edit(mut v[0u64])
+    } else if hud_hidden() {
+        return
+    }
+    let (width, height) = marrow.Ui.viewport()
+    draw_doll(v[0u64].cfg, width, height)
+    if v[0u64].editing {
+        draw_help(v[0u64], width, height)
+    }
+}
+
+pub fn on_shutdown() needs { marrow.Core, marrow.Ui, marrow.Save } {
+    if claim() is .Some(lease) {
+        let v: [State] = std.Box.view_of_mut<State>(mut lease.value)
+        if v[0u64].editing {
+            config_store(v[0u64].cfg)
+            let _: bool = marrow.Ui.close_local_screen()
+        }
+        marrow.state_release<std.Box<State>>(move lease)
+    }
+    marrow.state_drop_client<std.Box<State>>()
+}

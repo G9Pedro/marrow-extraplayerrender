@@ -1,0 +1,81 @@
+namespace extraplayerrender
+
+/// The four corners a position is measured from. Bit 0 is right, bit 1 is top.
+priv const ANCHORS: [str; 4] = ["bottom_left", "bottom_right", "top_left", "top_right"]
+
+/// The smallest size, in GUI pixels per block.
+pub const SCALE_MIN: f32 = 8.0f32
+/// The largest size, in GUI pixels per block.
+pub const SCALE_MAX: f32 = 360.0f32
+
+priv const POS_MAX: f32 = 10000.0f32
+
+@derive(Copy, Eq)
+pub struct Config {
+    /// GUI pixels from the left or right edge to the middle of the feet.
+    pub x: f32
+    /// GUI pixels from the bottom or top edge to the feet.
+    pub y: f32
+    pub scale: f32
+    /// How far the doll is turned, in degrees. 0 faces you.
+    pub yaw: f32
+    /// Index into `ANCHORS`.
+    pub anchor: u32
+}
+
+/// Upstream's numbers. Its `pos_Y` of 320 from the top is 40 from the bottom of a 1080p screen at GUI scale 3.
+pub fn config_default() -> Config {
+    Config { x: 50.0f32, y: 40.0f32, scale: 80.0f32, yaw: 5.0f32, anchor: 0u32 }
+}
+
+/// The options behind the mod's config button. The key opens the editor that moves the doll with the mouse.
+pub fn config_schema() -> content.CfgSchema {
+    let s: content.CfgSchema = content.CfgSchema.for_mod("extraplayerrender")
+    content.CfgSchema.add(mut s, content.CfgField.choice("anchor", ANCHORS, "bottom_left").client())
+    content.CfgSchema.add(mut s, content.CfgField.float("pos_x", -10000.0f64, 10000.0f64, 50.0f64).client())
+    content.CfgSchema.add(mut s, content.CfgField.float("pos_y", -10000.0f64, 10000.0f64, 40.0f64).client())
+    content.CfgSchema.add(mut s, content.CfgField.float("scale", 8.0f64, 360.0f64, 80.0f64).client())
+    content.CfgSchema.add(mut s, content.CfgField.float("yaw_offset", -180.0f64, 180.0f64, 5.0f64).client())
+    s
+}
+
+/// Brings any angle into -180 to 180.
+pub fn wrap_degrees(a: f32) -> f32 {
+    let turns: f32 = std.f32.floor((a + 180.0f32) / 360.0f32)
+    a - turns * 360.0f32
+}
+
+priv fn number(key: str, fallback: f32, low: f32, high: f32) -> f32 needs { marrow.Save } {
+    let v: f32 = marrow.cfg_f32(key, fallback)
+    if std.f32.is_finite(v) { std.num.clamp(v, low, high) } else { fallback }
+}
+
+pub fn config_load() -> Config needs { marrow.Save } {
+    let name: str = marrow.Save.cfg_get("anchor", "bottom_left")
+    let anchor: u32 = 0u32
+    for i in 0u32..4u32 {
+        if name == ANCHORS[i.to_u64()] {
+            anchor = i
+        }
+    }
+    let d: Config = config_default()
+    Config {
+        x: number("pos_x", d.x, -POS_MAX, POS_MAX)
+        y: number("pos_y", d.y, -POS_MAX, POS_MAX)
+        scale: number("scale", d.scale, SCALE_MIN, SCALE_MAX)
+        yaw: wrap_degrees(number("yaw_offset", d.yaw, -POS_MAX, POS_MAX))
+        anchor: anchor
+    }
+}
+
+pub fn config_store(c: Config) needs { marrow.Save } {
+    let x: f32 = c.x
+    let y: f32 = c.y
+    let scale: f32 = c.scale
+    let yaw: f32 = c.yaw
+    marrow.Save.cfg_set("pos_x", "$x")
+    marrow.Save.cfg_set("pos_y", "$y")
+    marrow.Save.cfg_set("scale", "$scale")
+    marrow.Save.cfg_set("yaw_offset", "$yaw")
+    let _: bool = marrow.Save.cfg_flush()
+}

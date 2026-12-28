@@ -1,0 +1,26 @@
+// Unofficial Marrow port of TartaricAcid/ExtraPlayerRenderer (MIT).
+// Not made by, endorsed by, or affiliated with the upstream author.
+Mod {
+    id: "extraplayerrender"
+    name: "Extra Player Renderer (Unofficial Marrow Port)"
+    version: "0.0.1"
+    description: "Draws your own character on the HUD, like a paper doll. Unofficial Marrow port of Extra Player Renderer."
+    side: .Client
+    sdk: "^0.3.19"
+    mc: ["26.4.1"]
+    license: "MIT"
+    authors: ["G9Pedro", "TartaricAcid (upstream)"]
+    icon: "assets/extraplayerrender/icon.png"
+    repo: "https://github.com/G9Pedro/marrow-extraplayerrender"
+    homepage: "https://github.com/G9Pedro/marrow-extraplayerrender"
+    issues: "https://github.com/G9Pedro/marrow-extraplayerrender/issues"
+    namespaces: ["extraplayerrender"]
+    caps: [.WorldRead, .Input, .Hud, .Assets, .Save]
+    hooks: [.ClientTick, .Hud2d, .ConfigReload, .Shutdown]
+    keybinds: [
+        Keybind { id: "extraplayerrender:open_config", category: "extraplayerrender:main", default_key: 80, mods: [.Alt], context: .InGame }
+    ]
+    has_config_screen: true
+    client_config: ["pos_x", "pos_y", "scale", "yaw_offset", "anchor"]
+    deps: []
+}

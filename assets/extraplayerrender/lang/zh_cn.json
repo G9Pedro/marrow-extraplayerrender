@@ -1,0 +1,10 @@
+{
+  "key.extraplayerrender.open_config": "打开配置界面",
+  "key.category.extraplayerrender.main": "额外玩家渲染",
+  "gui.extraplayerrender.usage": "配置界面说明：",
+  "gui.extraplayerrender.rotate": "拖动鼠标左键： 旋转人物",
+  "gui.extraplayerrender.move": "拖动鼠标右键： 移动人物",
+  "gui.extraplayerrender.scale": "滑动鼠标滚轮： 缩放人物",
+  "gui.extraplayerrender.reset": "Alt R 键：重置人物",
+  "gui.extraplayerrender.exit": "【按下 Esc 键退出配置界面】"
+}

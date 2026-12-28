@@ -1,0 +1,16 @@
+{
+  "key.extraplayerrender.open_config": "Open Config Gui",
+  "key.category.extraplayerrender.main": "Extra Player Renderer",
+  "gui.extraplayerrender.usage": "Usage:",
+  "gui.extraplayerrender.rotate": "Left Drag: Rotate",
+  "gui.extraplayerrender.move": "Right Drag: Translate",
+  "gui.extraplayerrender.scale": "Slide Wheel: Scale",
+  "gui.extraplayerrender.reset": "Alt + R: Reset",
+  "gui.extraplayerrender.exit": "[Press Esc To Exit]",
+  "config.extraplayerrender.title": "Extra Player Renderer",
+  "config.extraplayerrender.anchor": "Screen corner",
+  "config.extraplayerrender.pos_x": "Distance from the side",
+  "config.extraplayerrender.pos_y": "Distance from the top or bottom",
+  "config.extraplayerrender.scale": "Size",
+  "config.extraplayerrender.yaw_offset": "Turn (degrees)"
+}
